@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Flying Bird</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: linear-gradient(to bottom, #87CEEB, #98D8E8);
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      font-family: Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+      border: 3px solid #333;
+      border-radius: 10px;
+      box-shadow: 0 0 20px rgba(0,0,0,0.3);
+    }
+    .game-over {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(255,255,255,0.9);
+      padding: 20px;
+      border-radius: 10px;
+      text-align: center;
+      display: none;
+      border: 2px solid #333;
+    }
+    .restart-btn {
+      background: #4CAF50;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 16px;
+      margin-top: 10px;
+    }
+    .restart-btn:hover {
+      background: #45a049;
+    }
+  </style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+
+<div class="game-over" id="gameOver">
+  <h2>Game Over!</h2>
+  <p>Score: <span id="finalScore">0</span></p>
+  <p>Best: <span id="finalBest">0</span></p>
+  <button class="restart-btn" onclick="restartGame()">Play Again</button>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+// ضبط المقاسات حسب الشاشة
+function resizeCanvas() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+resizeCanvas();
+window.addEventListener("resize", resizeCanvas);
+
+let frames = 0;
+const gravity = 0.25;
+const jump = 6;
+const pipeSpacing = 150; 
+let score = 0;
+let best = localStorage.getItem('flappyBest') || 0;
+let gameRunning = true;
+let gameStarted = false;
+let isDead = false; // حالة الطائر
+
+// الطائر
+const bird = {
+  x: 80,
+  y: canvas.height / 2,
+  radius: 20,
+  velocity: 0,
+  draw() {
+    ctx.fillStyle = "yellow";
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+    ctx.fill();
+    // عين
+    ctx.fillStyle = "black";
+    ctx.beginPath();
+    ctx.arc(this.x + 6, this.y - 4, 3, 0, Math.PI * 2);
+    ctx.fill();
+    // منقار
+    ctx.fillStyle = "orange";
+    ctx.beginPath();
+    ctx.moveTo(this.x + this.radius, this.y);
+    ctx.lineTo(this.x + this.radius + 8, this.y - 3);
+    ctx.lineTo(this.x + this.radius + 8, this.y + 3);
+    ctx.closePath();
+    ctx.fill();
+  },
+  update() {
+    if (!gameStarted) return;
+
+    this.velocity += gravity;
+    this.y += this.velocity;
+
+    // لو مات → يسيبه يقع لحد الأرض
+    if (isDead) {
+      if (this.y + this.radius >= canvas.height - ground.height) {
+        this.y = canvas.height - ground.height - this.radius;
+        showGameOver(); // أول ما يلمس الأرض
+      }
+      return;
+    }
+
+    // لو لمس الأرض أو طلع فوق
+    if (this.y + this.radius > canvas.height - ground.height || this.y - this.radius < 0) {
+      gameOver();
+    }
+  },
+  flap() {
+    if (!gameRunning) return;
+    if (!gameStarted) gameStarted = true;
+    if (!isDead) this.velocity = -jump;
+  }
+};
+
+// الأرض
+const ground = {
+  height: 60,
+  draw() {
+    ctx.fillStyle = "#DEB887";
+    ctx.fillRect(0, canvas.height - this.height, canvas.width, this.height);
+    ctx.fillStyle = "#8B4513";
+    ctx.fillRect(0, canvas.height - this.height, canvas.width, 12);
+  }
+};
+
+// الأنابيب
+const pipes = [];
+function createPipe() {
+  let gap = 150;
+  let minHeight = 60;
+  let maxHeight = canvas.height - gap - ground.height - minHeight;
+  let topHeight = Math.random() * (maxHeight - minHeight) + minHeight;
+  pipes.push({
+    x: canvas.width,
+    topHeight,
+    bottomY: topHeight + gap,
+    bottomHeight: canvas.height - (topHeight + gap) - ground.height,
+    width: 60,
+    passed: false
+  });
+}
+
+function drawPipes() {
+  for (let p of pipes) {
+    ctx.fillStyle = "#32CD32";
+    ctx.fillRect(p.x, 0, p.width, p.topHeight);
+    ctx.fillRect(p.x, p.bottomY, p.width, p.bottomHeight);
+    ctx.fillStyle = "#228B22";
+    ctx.fillRect(p.x - 5, p.topHeight - 20, p.width + 10, 20);
+    ctx.fillRect(p.x - 5, p.bottomY, p.width + 10, 20);
+  }
+}
+
+function updatePipes() {
+  if (!gameStarted || isDead) return;
+  if (frames % pipeSpacing === 0) createPipe();
+  for (let i = pipes.length - 1; i >= 0; i--) {
+    let p = pipes[i];
+    p.x -= 3;
+    if (p.x + p.width < 0) {
+      pipes.splice(i, 1);
+      continue;
+    }
+    if (bird.x + bird.radius > p.x && bird.x - bird.radius < p.x + p.width) {
+      if (bird.y - bird.radius < p.topHeight || bird.y + bird.radius > p.bottomY) {
+        gameOver();
+        return;
+      }
+    }
+    if (!p.passed && p.x + p.width < bird.x) {
+      p.passed = true;
+      score++;
+    }
+  }
+}
+
+function gameOver() {
+  isDead = true; // خلّي الطائر يقع بانيميشن
+  gameRunning = false; 
+}
+
+function showGameOver() {
+  if (score > best) {
+    best = score;
+    localStorage.setItem('flappyBest', best);
+  }
+  document.getElementById('finalScore').textContent = score;
+  document.getElementById('finalBest').textContent = best;
+  document.getElementById('gameOver').style.display = 'block';
+}
+
+function restartGame() {
+  gameRunning = true;
+  gameStarted = false;
+  isDead = false;
+  score = 0;
+  bird.y = canvas.height / 2;
+  bird.velocity = 0;
+  pipes.length = 0;
+  frames = 0;
+  document.getElementById('gameOver').style.display = 'none';
+}
+
+function drawBackground() {
+  const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  gradient.addColorStop(0, "#87CEEB");
+  gradient.addColorStop(1, "#98D8E8");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+function drawScore() {
+  ctx.fillStyle = "#000";
+  ctx.font = "bold 22px Arial";
+  ctx.textAlign = "left";
+  ctx.fillText("Score: " + score, 15, 35);
+  ctx.fillText("Best: " + best, 15, 65);
+  
+  if (!gameStarted) {
+    ctx.fillStyle = "#333";
+    ctx.font = "20px Arial";
+    ctx.textAlign = "center";
+    ctx.fillText("Tap or Press SPACE to Start", canvas.width / 2, canvas.height / 2);
+  }
+}
+
+function gameLoop() {
+  if (gameRunning && !isDead) frames++;
+  drawBackground();
+  bird.update();
+  bird.draw();
+  updatePipes();
+  drawPipes();
+  ground.draw();
+  drawScore();
+  requestAnimationFrame(gameLoop);
+}
+
+document.addEventListener("keydown", e => {
+  if (e.code === "Space") {
+    e.preventDefault();
+    bird.flap();
+  }
+});
+canvas.addEventListener("click", () => {
+  if (!gameRunning && !isDead) restartGame();
+  bird.flap();
+});
+canvas.addEventListener("touchstart", e => {
+  e.preventDefault();
+  if (!gameRunning && !isDead) restartGame();
+  bird.flap();
+});
+
+gameLoop();
+</script>
+</body>
+</html>
